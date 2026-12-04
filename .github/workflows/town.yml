@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  actions: write # only to start the next run of this workflow (last step)
 
 concurrency:
   group: town
@@ -33,6 +34,7 @@ jobs:
     timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
+      - run: echo "RUN_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,3 +47,14 @@ jobs:
           case "$MINUTES" in ''|*[!0-9]*) echo "minutes must be a whole number"; exit 64;; esac
           if [ "$MINUTES" -gt 350 ]; then MINUTES=350; fi
           node scripts/house-bots.mjs --minutes "$MINUTES"
+      # GitHub drops many scheduled runs, so a successful run starts the next one itself; the
+      # schedule above stays as a fallback. A run without keys or shorter than 20 minutes ends the chain.
+      - name: Start the next run
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYS: ${{ secrets.LANTERN_ROW_BOTS }}
+        run: |
+          if [ -z "$KEYS" ]; then echo "no keys, no next run"; exit 0; fi
+          if [ $(( $(date +%s) - RUN_START )) -lt 1200 ]; then echo "short run, no next run"; exit 0; fi
+          gh workflow run town.yml --repo "$GITHUB_REPOSITORY" --ref main
